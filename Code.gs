@@ -104,7 +104,14 @@ function doGet(e) {
  */
 function doPost(e) {
   const lock = LockService.getScriptLock();
-  lock.tryLock(30000);
+  try {
+    lock.waitLock(30000);
+  } catch (lockError) {
+    return ContentService.createTextOutput(JSON.stringify({
+      status: 'error',
+      message: '伺服器寫入排隊超時，請重新送出一次。'
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
 
   try {
     let data;

@@ -39,8 +39,8 @@ const SINGER_DATABASE = {
   nonSingMa: ['周杰倫', '蔡依林', '五月天', '張惠妹', 'A-MEI', '蕭敬騰', '羅志祥', '江蕙', '謝金燕', '蘇打綠', '滅火器', '草東沒有派對', '茄子蛋', '林生祥', '蕭煌奇', '鄧紫棋', '陳奕迅', '王力宏', '陶喆']
 };
 
-// 老師設定的 GAS 網址（可直接寫在此處做為全班預設，或由右上角⚙️齒輪設定儲存在 LocalStorage）
-const DEFAULT_GAS_URL = ''; 
+// 老師設定的 GAS 網址（已內建固定綁定，全校學生無論使用任何設備或無痕視窗均會自動寫入）
+const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbyu6ZSQ2m_4i4Ccj78pNQ8maJoxQougMBcQzuJgFR99IbQqWrFZc6aQ_QC7u9gAH0w/exec'; 
 const STORAGE_KEY_GAS_URL = 'MUSIC_WORKSHEET_GAS_URL';
 const STORAGE_KEY_SUBMISSIONS = 'MUSIC_WORKSHEET_SUBMISSIONS';
 
@@ -768,24 +768,33 @@ function exportLocalSubmissionsToCsv() {
 }
 
 /**
- * 讀取教師 GAS 網址（優先讀取 LocalStorage，次之讀取程式預設常數）
+ * 讀取教師 GAS 網址（優先讀取有效 LocalStorage，次之讀取系統固定預設）
  */
 function getGasUrl() {
   const local = localStorage.getItem(STORAGE_KEY_GAS_URL);
-  if (local && local.trim()) return local.trim();
+  if (local && local.trim() && local.trim().startsWith('https://script.google.com/')) {
+    return local.trim();
+  }
   return DEFAULT_GAS_URL.trim();
 }
 
 function loadConfig() {
-  const saved = getGasUrl();
-  if (saved) {
-    gasUrlInput.value = saved;
+  const current = getGasUrl();
+  if (current) {
+    gasUrlInput.value = current;
   }
 }
 
 function saveConfig() {
   const url = gasUrlInput.value.trim();
-  if (url && !url.startsWith('https://script.google.com/')) {
+  if (!url) {
+    localStorage.removeItem(STORAGE_KEY_GAS_URL);
+    gasUrlInput.value = DEFAULT_GAS_URL;
+    alert('✅ 已恢復為系統預設的 Google 試算表網址！');
+    configModal.classList.remove('active');
+    return;
+  }
+  if (!url.startsWith('https://script.google.com/')) {
     alert('請確認網址是否為 Google Apps Script 產生的網址（應以 https://script.google.com/ 開頭）');
     return;
   }
