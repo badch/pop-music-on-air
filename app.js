@@ -585,18 +585,41 @@ async function handleFormSubmit(e) {
     overallLevel: (evalResult.totalScore >= 85 ? '精熟 (A)' : evalResult.totalScore >= 60 ? '基礎 (B)' : '待加強 (C)')
   };
 
-  let netlifySuccess = false;
-  try {
-    const netlifyRes = await fetch('/api/submissions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(netlifyPayload)
-    });
-    if (netlifyRes.ok) {
-      netlifySuccess = true;
+  let firebaseSuccess = false;
+  if (window.firestoreDb) {
+    try {
+      await window.firestoreDb.collection('submissions').add({
+        class_code: netlifyPayload.classCode,
+        seat_no: netlifyPayload.seatNo,
+        student_name: netlifyPayload.studentName,
+        q1: netlifyPayload.q1,
+        q2: netlifyPayload.q2,
+        q3: netlifyPayload.q3,
+        q4: netlifyPayload.q4,
+        q5: netlifyPayload.q5,
+        part1_score: netlifyPayload.part1Score,
+        singer1_name: netlifyPayload.singer1Name,
+        singer1_song: netlifyPayload.singer1Song,
+        singer1_reason: netlifyPayload.singer1Reason,
+        singer1_score: netlifyPayload.singer1Score,
+        singer2_name: netlifyPayload.singer2Name,
+        singer2_song: netlifyPayload.singer2Song,
+        singer2_reason: netlifyPayload.singer2Reason,
+        singer2_score: netlifyPayload.singer2Score,
+        part2_score: netlifyPayload.part2Score,
+        part2_comment: netlifyPayload.part2Comment,
+        issue_topic: netlifyPayload.issueTopic,
+        issue_reason: netlifyPayload.issueReason,
+        part3_score: netlifyPayload.part3Score,
+        part3_comment: netlifyPayload.part3Comment,
+        total_score: netlifyPayload.totalScore,
+        overall_level: netlifyPayload.overallLevel,
+        submitted_at: new Date().toISOString()
+      });
+      firebaseSuccess = true;
+    } catch (err) {
+      console.error('Firebase Firestore 寫入錯誤：', err);
     }
-  } catch (err) {
-    // 本地純靜態或尚未部署 Functions
   }
 
   let gasSuccess = false;
@@ -621,18 +644,18 @@ async function handleFormSubmit(e) {
   }
 
   // 狀態整合回饋
-  if (netlifySuccess && gasSuccess) {
+  if (firebaseSuccess && gasSuccess) {
     syncStatus.connected = true;
-    syncStatus.message = '🎉 完美同步！作答已成功寫入 Netlify Database 與 Google 試算表！';
-  } else if (netlifySuccess) {
+    syncStatus.message = '🎉 完美同步！作答已成功寫入 Firebase 雲端資料庫與 Google 試算表！';
+  } else if (firebaseSuccess) {
     syncStatus.connected = true;
-    syncStatus.message = '✅ 作答已成功儲存至 Netlify Database 資料庫（Postgres）！';
+    syncStatus.message = '✅ 作答已成功儲存至 Firebase Firestore 雲端資料庫！';
   } else if (gasSuccess) {
     syncStatus.connected = true;
     syncStatus.message = '✅ 資料已成功送出並同步寫入 Google 試算表各班分頁！';
   } else {
     syncStatus.connected = false;
-    syncStatus.message = '⚠️ 作答已安全暫存於本機瀏覽器。可在設定中串接 Google 試算表或直接部署至 Netlify Database！';
+    syncStatus.message = '⚠️ 作答已安全暫存於本機瀏覽器，請稍後再試或聯絡老師！';
   }
 
   // 延遲一點點展現黑膠動畫效果

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>流行音樂開麥拉｜教師管理與評分後台 (Netlify Database)</title>
+  <title>流行音樂開麥拉｜教師管理與評分後台 (Firebase Firestore)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Outfit:wght@500;700;800&display=swap" rel="stylesheet">
@@ -167,7 +167,7 @@
     <div class="dash-header">
       <div>
         <h1><span>📊</span> 流行音樂開麥拉 後台紀錄庫</h1>
-        <p style="color: #cbd5e1; margin-top: 4px;">由 Netlify Database (Postgres) 即時驅動・學生作答全校統計</p>
+        <p style="color: #cbd5e1; margin-top: 4px;">由 Firebase Firestore 即時驅動・學生作答全校統計</p>
       </div>
       <div>
         <a href="index.html" class="btn-action" style="background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.3);">
@@ -232,7 +232,7 @@
         <tbody id="submissionsTableBody">
           <tr>
             <td colspan="11" style="text-align: center; padding: 40px; color: #94a3b8;">
-              正在自 Netlify Database 載入資料...
+              正在自 Firebase Firestore 載入資料...
             </td>
           </tr>
         </tbody>
@@ -240,6 +240,9 @@
     </div>
   </div>
 
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+  <script src="firebase-config.js"></script>
   <script>
     let allSubmissions = [];
 
@@ -257,34 +260,66 @@
       document.getElementById('btnClearData').addEventListener('click', handleBatchClear);
     });
 
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, s => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[s]));
+    }
+
     async function fetchData(classCode = '') {
       const tbody = document.getElementById('submissionsTableBody');
-      const url = classCode ? `/api/submissions?class=${encodeURIComponent(classCode)}` : '/api/submissions';
+      if (!window.firestoreDb) {
+        document.getElementById('statDbStatus').textContent = '❌ 未初始化';
+        tbody.innerHTML = `<tr><td colspan="11" style="text-align: center; padding: 40px; color: #ef4444;">Firebase SDK 載入失敗，請檢查網路連線。</td></tr>`;
+        return;
+      }
 
       try {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error('API 回應失敗 (狀態碼 ' + res.status + ')');
-        const result = await res.json();
+        let query = window.firestoreDb.collection('submissions');
+        if (classCode) {
+          query = query.where('class_code', '==', classCode);
+        }
+        const snapshot = await query.get();
+        const rows = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
-        if (result.success) {
-          document.getElementById('statDbStatus').textContent = '✅ Postgres 正常';
-          allSubmissions = result.data || [];
-          renderTable(allSubmissions);
-          updateStats(result);
-          if (!classCode && result.classes) {
-            updateClassSelect(result.classes);
-          }
-        } else {
-          throw new Error(result.error || '載入失敗');
+        rows.sort((a, b) => {
+          const cmpClass = String(a.class_code || '').localeCompare(String(b.class_code || ''), 'zh-TW');
+          if (cmpClass !== 0) return cmpClass;
+          const cmpSeat = String(a.seat_no || '').localeCompare(String(b.seat_no || ''), 'zh-TW');
+          if (cmpSeat !== 0) return cmpSeat;
+          return String(b.submitted_at || '').localeCompare(String(a.submitted_at || ''));
+        });
+
+        document.getElementById('statDbStatus').textContent = '✅ Firebase 正常';
+        allSubmissions = rows;
+        renderTable(allSubmissions);
+        updateStats({ data: allSubmissions });
+
+        if (!classCode) {
+          const classMap = {};
+          rows.forEach(r => {
+            const c = r.class_code || '未分類';
+            if (!classMap[c]) classMap[c] = { class_code: c, count: 0, sum: 0 };
+            classMap[c].count += 1;
+            classMap[c].sum += Number(r.total_score || 0);
+          });
+          const classes = Object.values(classMap)
+            .sort((a, b) => String(a.class_code).localeCompare(String(b.class_code), 'zh-TW'))
+            .map(c => ({
+              class_code: c.class_code,
+              count: c.count,
+              avg_score: (c.sum / c.count).toFixed(1)
+            }));
+          updateClassSelect(classes);
         }
       } catch (err) {
-        console.warn('載入資料錯誤:', err);
-        document.getElementById('statDbStatus').textContent = '⚠️ 本地純靜態';
+        console.error('載入資料錯誤:', err);
+        document.getElementById('statDbStatus').textContent = '⚠️ 連線異常';
         tbody.innerHTML = `
           <tr>
-            <td colspan="10" style="text-align: center; padding: 40px; color: #ef4444;">
-              <strong>⚠️ Netlify Database 尚未連線（目前在本地端或尚未部署）</strong><br>
-              <small style="color: #64748b;">當您將專案部署至 Netlify 後，此處將自動展示 Postgres 雲端資料庫中的每一筆作答！</small>
+            <td colspan="11" style="text-align: center; padding: 40px; color: #ef4444;">
+              <strong>⚠️ 無法讀取 Firebase Firestore 資料</strong><br>
+              <small style="color: #64748b;">${escapeHtml(err.message)}</small>
             </td>
           </tr>
         `;
@@ -301,26 +336,34 @@
       tbody.innerHTML = list.map(item => {
         const levelClass = item.total_score >= 85 ? 'pill-a' : item.total_score >= 60 ? 'pill-b' : 'pill-c';
         const dateStr = item.submitted_at ? new Date(item.submitted_at).toLocaleString('zh-TW', { hour12: false }) : '--';
+        const safeId = escapeHtml(item.id);
+        const safeClass = escapeHtml(item.class_code);
+        const safeSeat = escapeHtml(item.seat_no);
+        const safeName = escapeHtml(item.student_name);
 
         return `
           <tr>
-            <td><strong>${item.class_code}</strong></td>
-            <td>${item.seat_no}</td>
-            <td><strong>${item.student_name}</strong></td>
-            <td><span class="pill-score ${levelClass}">${item.total_score} 分</span></td>
-            <td>${item.overall_level || '--'}</td>
-            <td>${item.part1_score || 0} / 50</td>
-            <td>${item.singer1_name || '--'}</td>
-            <td>${item.singer2_name || '--'}</td>
-            <td style="max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${item.issue_topic || ''}">
-              ${item.issue_topic || '--'}
+            <td><strong>${safeClass}</strong></td>
+            <td>${safeSeat}</td>
+            <td><strong>${safeName}</strong></td>
+            <td><span class="pill-score ${levelClass}">${Number(item.total_score || 0)} 分</span></td>
+            <td>${escapeHtml(item.overall_level || '--')}</td>
+            <td>${Number(item.part1_score || 0)} / 50</td>
+            <td>${escapeHtml(item.singer1_name || '--')}</td>
+            <td>${escapeHtml(item.singer2_name || '--')}</td>
+            <td style="max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(item.issue_topic || '')}">
+              ${escapeHtml(item.issue_topic || '--')}
             </td>
             <td style="font-size: 0.82rem; color: #64748b;">${dateStr}</td>
             <td style="text-align: center;">
               <button 
                 type="button" 
                 class="btn-delete" 
-                onclick="deleteSingle(${item.id}, '${item.class_code}', '${item.seat_no}', '${item.student_name}')"
+                data-id="${safeId}"
+                data-class="${safeClass}"
+                data-seat="${safeSeat}"
+                data-name="${safeName}"
+                onclick="deleteSingle(this.dataset.id, this.dataset.class, this.dataset.seat, this.dataset.name)"
                 title="刪除此筆作答"
               >
                 🗑️ 刪除
@@ -335,21 +378,17 @@
      * 單筆刪除學生紀錄
      */
     async function deleteSingle(id, classCode, seatNo, name) {
-      const confirmed = confirm(`⚠️ 確定要刪除【${classCode} 班 ${seatNo} 號 ${name}】的作答紀錄嗎？\n\n此動作將自 Netlify Database 資料庫中永久移除，無法復原！`);
+      const confirmed = confirm(`⚠️ 確定要刪除【${classCode} 班 ${seatNo} 號 ${name}】的作答紀錄嗎？\n\n此動作將自 Firebase Firestore 資料庫中永久移除，無法復原！`);
       if (!confirmed) return;
 
       try {
-        const res = await fetch(`/api/submissions?id=${id}`, { method: 'DELETE' });
-        const result = await res.json();
-        if (result.success) {
-          alert(`✅ ${result.message}`);
-          const currentClass = document.getElementById('classSelect').value;
-          fetchData(currentClass);
-        } else {
-          alert(`❌ 刪除失敗：${result.error || '未知錯誤'}`);
-        }
+        await window.firestoreDb.collection('submissions').doc(id).delete();
+        alert(`✅ 已刪除【${classCode} 班 ${seatNo} 號 ${name}】的作答紀錄！`);
+        const currentClass = document.getElementById('classSelect').value;
+        fetchData(currentClass);
       } catch (err) {
-        alert('❌ 刪除請求失敗，請檢查網路連線。');
+        console.error('刪除失敗:', err);
+        alert('❌ 刪除失敗，請檢查網路連線或權限設定。');
       }
     }
 
@@ -359,19 +398,15 @@
     async function handleBatchClear() {
       const currentClass = document.getElementById('classSelect').value;
       let confirmMsg = '';
-      let deleteUrl = '';
 
       if (currentClass) {
         confirmMsg = `⚠️ 警告！您確定要清空【${currentClass} 班】的所有學生作答紀錄嗎？\n\n此班級所有作答將被永久刪除！`;
-        deleteUrl = `/api/submissions?class=${encodeURIComponent(currentClass)}`;
       } else {
         confirmMsg = `🚨 極度危險警告！\n\n您目前選取的是【全部班級 (全校總表)】！\n確定要一鍵清空資料庫中「所有班級、所有學生」的全部紀錄嗎？\n\n這通常只在學期初或測試結束要歸零時使用！`;
-        deleteUrl = `/api/submissions?all=true`;
       }
 
       if (!confirm(confirmMsg)) return;
 
-      // 二次防呆確認
       const doubleCheck = prompt(`請輸入「確認刪除」以執行清空：`);
       if (doubleCheck !== '確認刪除') {
         alert('輸入不符，已取消清空動作。');
@@ -379,15 +414,29 @@
       }
 
       try {
-        const res = await fetch(deleteUrl, { method: 'DELETE' });
-        const result = await res.json();
-        if (result.success) {
-          alert(`✅ ${result.message}`);
-          fetchData('');
-        } else {
-          alert(`❌ 清空失敗：${result.error || '未知錯誤'}`);
+        let query = window.firestoreDb.collection('submissions');
+        if (currentClass) {
+          query = query.where('class_code', '==', currentClass);
         }
+        const snapshot = await query.get();
+        if (snapshot.empty) {
+          alert('目前沒有需要清空的資料。');
+          return;
+        }
+
+        const docs = snapshot.docs;
+        for (let i = 0; i < docs.length; i += 450) {
+          const batch = window.firestoreDb.batch();
+          docs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
+          await batch.commit();
+        }
+
+        alert(currentClass
+          ? `✅ 已清空【${currentClass} 班】共 ${docs.length} 筆作答紀錄！`
+          : `✅ 已清空全校共 ${docs.length} 筆作答紀錄！`);
+        fetchData('');
       } catch (err) {
+        console.error('批次清空失敗:', err);
         alert('❌ 清空請求失敗，請檢查連線。');
       }
     }
@@ -441,7 +490,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `流行音樂開麥拉_Netlify_DB_資料庫匯出_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `流行音樂開麥拉_Firebase_資料庫匯出_${new Date().toISOString().slice(0, 10)}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
