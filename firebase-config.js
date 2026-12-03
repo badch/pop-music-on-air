@@ -16,4 +16,7 @@ if (typeof firebase !== 'undefined') {
     firebase.initializeApp(FIREBASE_CONFIG);
   }
   window.firestoreDb = firebase.firestore();
+  if (typeof firebase.auth === 'function') {
+    window.firebaseAuth = firebase.auth();
+  }
 }

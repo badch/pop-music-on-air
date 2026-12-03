@@ -155,6 +155,67 @@
     .btn-danger:hover {
       background: #dc2626;
     }
+    .auth-gate-card {
+      background: rgba(255, 255, 255, 0.97);
+      border-radius: 16px;
+      padding: 40px 28px;
+      max-width: 460px;
+      margin: 40px auto;
+      text-align: center;
+      box-shadow: 0 20px 40px rgba(15, 23, 42, 0.25);
+    }
+    .auth-gate-card h2 {
+      color: #1e1b4b;
+      font-size: 1.5rem;
+      margin-bottom: 10px;
+    }
+    .auth-gate-card p {
+      color: #475569;
+      font-size: 0.95rem;
+      line-height: 1.6;
+      margin-bottom: 24px;
+    }
+    .btn-google-login {
+      background: #4f46e5;
+      color: #fff;
+      border: none;
+      padding: 12px 24px;
+      border-radius: 10px;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 4px 14px rgba(79, 70, 229, 0.35);
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+    .btn-google-login:hover {
+      background: #4338ca;
+      transform: translateY(-1px);
+    }
+    .auth-error {
+      margin-top: 16px;
+      padding: 12px;
+      border-radius: 8px;
+      background: #fef2f2;
+      color: #b91c1c;
+      font-size: 0.88rem;
+      display: none;
+      text-align: left;
+      line-height: 1.5;
+    }
+    .teacher-pill {
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      color: #fff;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
   </style>
 </head>
 <body>
@@ -169,12 +230,29 @@
         <h1><span>📊</span> 流行音樂開麥拉 後台紀錄庫</h1>
         <p style="color: #cbd5e1; margin-top: 4px;">由 Firebase Firestore 即時驅動・學生作答全校統計</p>
       </div>
-      <div>
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <div id="teacherBadge" class="teacher-pill" style="display: none;">
+          <span id="teacherEmailText"></span>
+          <button type="button" id="btnLogout" style="background: rgba(239,68,68,0.85); color: #fff; border: none; padding: 4px 10px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.8rem;">登出</button>
+        </div>
         <a href="index.html" class="btn-action" style="background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.3);">
           📝 回到學生學習單網頁
         </a>
       </div>
     </div>
+
+    <!-- 教師 Google 帳號登入閘門 -->
+    <div id="authGate" class="auth-gate-card">
+      <h2>🔐 教師管理後台登入保護</h2>
+      <p id="authGateDesc">正在確認您的 Google 登入狀態，請稍候...</p>
+      <button type="button" id="btnGoogleLogin" class="btn-google-login" style="display: none;">
+        <span>🔑</span> 使用授權教師 Google 帳號登入
+      </button>
+      <div id="authErrorMsg" class="auth-error"></div>
+    </div>
+
+    <!-- 已授權後台主內容 -->
+    <div id="dashboardContent" style="display: none;">
 
     <!-- 統計概覽 -->
     <div class="stats-grid">
@@ -238,16 +316,19 @@
         </tbody>
       </table>
     </div>
+    </div>
   </div>
 
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="firebase-config.js"></script>
   <script>
+    const ALLOWED_TEACHER_EMAILS = ['chungchu@gmail.com'];
     let allSubmissions = [];
 
     document.addEventListener('DOMContentLoaded', () => {
-      fetchData();
+      initAuthGate();
       document.getElementById('classSelect').addEventListener('change', () => {
         const cls = document.getElementById('classSelect').value;
         fetchData(cls);
@@ -259,6 +340,75 @@
       document.getElementById('btnExport').addEventListener('click', exportToCsv);
       document.getElementById('btnClearData').addEventListener('click', handleBatchClear);
     });
+
+    function showAuthError(msg) {
+      const el = document.getElementById('authErrorMsg');
+      el.textContent = msg;
+      el.style.display = 'block';
+    }
+
+    function initAuthGate() {
+      const authGate = document.getElementById('authGate');
+      const authDesc = document.getElementById('authGateDesc');
+      const btnLogin = document.getElementById('btnGoogleLogin');
+      const btnLogout = document.getElementById('btnLogout');
+      const dashContent = document.getElementById('dashboardContent');
+      const teacherBadge = document.getElementById('teacherBadge');
+      const teacherEmailText = document.getElementById('teacherEmailText');
+
+      if (!window.firebaseAuth) {
+        authDesc.textContent = '無法載入 Firebase 驗證模組，請重新整理頁面。';
+        return;
+      }
+
+      btnLogin.addEventListener('click', async () => {
+        document.getElementById('authErrorMsg').style.display = 'none';
+        const provider = new firebase.auth.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        try {
+          await window.firebaseAuth.signInWithPopup(provider);
+        } catch (err) {
+          if (err.code === 'auth/operation-not-allowed') {
+            showAuthError('尚未在 Firebase Console 啟用 Google 登入功能。請至 Authentication → Sign-in method 啟用「Google」。');
+          } else if (err.code === 'auth/unauthorized-domain') {
+            showAuthError('此網域尚未加入 Firebase 授權網域。請至 Authentication → Settings → Authorized domains 新增此網址網域。');
+          } else if (err.code !== 'auth/popup-closed-by-user') {
+            showAuthError('登入失敗：' + err.message);
+          }
+        }
+      });
+
+      btnLogout.addEventListener('click', async () => {
+        await window.firebaseAuth.signOut();
+      });
+
+      window.firebaseAuth.onAuthStateChanged(async (user) => {
+        if (user) {
+          const email = (user.email || '').toLowerCase();
+          if (ALLOWED_TEACHER_EMAILS.includes(email)) {
+            authGate.style.display = 'none';
+            dashContent.style.display = 'block';
+            teacherBadge.style.display = 'inline-flex';
+            teacherEmailText.textContent = '👤 ' + user.email;
+            fetchData();
+          } else {
+            dashContent.style.display = 'none';
+            teacherBadge.style.display = 'none';
+            authGate.style.display = 'block';
+            authDesc.textContent = '為保護學生個人作答資料，僅限授權教師 Google 帳號可檢視與管理後台。';
+            btnLogin.style.display = 'inline-flex';
+            showAuthError(`⚠️ 此帳號（${user.email}）沒有教師後台存取權限，請改用授權教師帳號登入。`);
+            await window.firebaseAuth.signOut();
+          }
+        } else {
+          dashContent.style.display = 'none';
+          teacherBadge.style.display = 'none';
+          authGate.style.display = 'block';
+          authDesc.textContent = '為保護學生個人作答資料，請使用授權教師的 Google 帳號登入後再檢視與管理成績。';
+          btnLogin.style.display = 'inline-flex';
+        }
+      });
+    }
 
     function escapeHtml(str) {
       return String(str || '').replace(/[&<>"']/g, s => ({

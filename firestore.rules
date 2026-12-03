@@ -1,14 +1,20 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isTeacher() {
+      return request.auth != null
+             && request.auth.token.email == 'chungchu@gmail.com'
+             && request.auth.token.email_verified == true;
+    }
+
     match /submissions/{docId} {
       // 允許學生送出學習單作答（驗證必要欄位存在且為字串）
       allow create: if request.resource.data.keys().hasAll(['class_code', 'seat_no', 'student_name'])
                     && request.resource.data.class_code is string
                     && request.resource.data.seat_no is string
                     && request.resource.data.student_name is string;
-      // 允許教師後台讀取、更新與刪除作答紀錄
-      allow read, update, delete: if true;
+      // 僅允許已驗證的教師 Google 帳號讀取、更新與刪除作答紀錄
+      allow read, update, delete: if isTeacher();
     }
   }
 }
