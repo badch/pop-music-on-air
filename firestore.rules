@@ -1,10 +1,18 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isTeacher() {
+    function isAdmin() {
       return request.auth != null
-             && request.auth.token.email == 'chungchu@gmail.com'
-             && request.auth.token.email_verified == true;
+             && request.auth.token.email_verified == true
+             && request.auth.token.email.lower() == 'chungchu@gmail.com';
+    }
+
+    function isAuthorizedTeacher() {
+      return isAdmin() || (
+        request.auth != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/authorized_teachers/$(request.auth.token.email.lower()))
+      );
     }
 
     match /submissions/{docId} {
@@ -13,8 +21,18 @@ service cloud.firestore {
                     && request.resource.data.class_code is string
                     && request.resource.data.seat_no is string
                     && request.resource.data.student_name is string;
-      // 僅允許已驗證的教師 Google 帳號讀取、更新與刪除作答紀錄
-      allow read, update, delete: if isTeacher();
+      // 僅允許主管理員或已授權教師讀取、更新與刪除作答紀錄
+      allow read, update, delete: if isAuthorizedTeacher();
+    }
+
+    match /authorized_teachers/{teacherEmail} {
+      // 主管理員可完整管理；一般登入者僅能檢查自己是否在授權名單內
+      allow get: if isAdmin() || (
+        request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == teacherEmail
+      );
+      allow list, create, update, delete: if isAdmin();
     }
   }
 }
