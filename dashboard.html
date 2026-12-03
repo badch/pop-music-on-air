@@ -322,7 +322,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
-  <script src="firebase-config.js"></script>
+  <script src="firebase-config.js?v=20261203"></script>
   <script>
     const ALLOWED_TEACHER_EMAILS = ['chungchu@gmail.com'];
     let allSubmissions = [];
@@ -356,8 +356,11 @@
       const teacherBadge = document.getElementById('teacherBadge');
       const teacherEmailText = document.getElementById('teacherEmailText');
 
+      if (!window.firebaseAuth && typeof firebase !== 'undefined' && typeof firebase.auth === 'function') {
+        window.firebaseAuth = firebase.auth();
+      }
       if (!window.firebaseAuth) {
-        authDesc.textContent = '無法載入 Firebase 驗證模組，請重新整理頁面。';
+        authDesc.textContent = '無法載入 Firebase 驗證模組，請按 Ctrl+F5 強制重新整理頁面。';
         return;
       }
 
